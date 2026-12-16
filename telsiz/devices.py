@@ -1,12 +1,19 @@
-"""Ses aygiti bulma yardimcilari. soundcard yalnizca gerektiginde import edilir."""
+"""Audio device lookup helpers. soundcard is imported only when needed."""
 
-CONTROLLER_PATTERNS = ["wireless controller", "dualshock", "kablosuz denetleyici", "ps4", "dualsense"]
+# Localized Windows names of the controller speaker. Add yours if auto-detection fails.
+CONTROLLER_PATTERNS = [
+    "wireless controller",   # English and most locales
+    "kablosuz denetleyici",  # Turkish
+    "dualshock",
+    "dualsense",
+    "ps4",
+]
 
-HINT = "Aygitlari gormek icin `python -m telsiz list` komutunu calistirin."
+HINT = "Run `python -m telsiz list` to see available devices."
 
 
 class DeviceError(Exception):
-    """Aygit bulunamadi ya da gecersiz."""
+    """Device not found or invalid."""
 
 
 def _sc():
@@ -14,7 +21,7 @@ def _sc():
         import soundcard
     except ImportError as exc:
         raise DeviceError(
-            "'soundcard' kutuphanesi yuklu degil. `pip install -r requirements.txt` calistirin."
+            "The 'soundcard' library is not installed. Run `pip install -r requirements.txt`."
         ) from exc
     return soundcard
 
@@ -40,8 +47,8 @@ def find_controller(override=None):
         if any(p in low for p in pats):
             return s
     raise DeviceError(
-        "Kol hoparlörü bulunamadi. Kolun Bluetooth/USB ile bagli oldugundan ve Windows'ta "
-        "ses cikis aygiti olarak gorundugunden emin olun. Farkli bir ad icin --device kullanin. "
+        "Controller speaker not found. Make sure the controller is connected via Bluetooth/USB "
+        "and shows up as an audio output device in Windows. Use --device for a different name. "
         + HINT
     )
 
@@ -52,11 +59,11 @@ def find_speaker(substr):
     for s in sc.all_speakers():
         if low in _name(s).lower():
             return s
-    raise DeviceError(f"'{substr}' adli cikis aygiti bulunamadi. " + HINT)
+    raise DeviceError(f"Output device '{substr}' not found. " + HINT)
 
 
 def find_loopback(substr=None):
-    """substr verilmezse varsayilan hoparlorun loopback'i."""
+    """Loopback of the default speaker if substr is not given."""
     sc = _sc()
     if substr is None:
         substr = _name(sc.default_speaker())
@@ -65,21 +72,21 @@ def find_loopback(substr=None):
     for m in loops:
         if low in _name(m).lower():
             return m
-    raise DeviceError(f"'{substr}' icin loopback kaynagi bulunamadi. " + HINT)
+    raise DeviceError(f"Loopback source for '{substr}' not found. " + HINT)
 
 
 def check_no_feedback(loopback, controller):
-    """Kaynak kolun kendisiyse geri besleme olur; reddet."""
+    """Reject the source if it is the controller itself (would cause feedback)."""
     if _name(loopback) == _name(controller) or _matches_controller(_name(loopback)):
         raise DeviceError(
-            "Kaynak olarak kolun kendisi secilmis (geri besleme olur). Kol varsayilan cikis "
-            "aygitiysa varsayilani kulaklik/hoparlore cevirin ya da --source ile baska bir "
-            "kaynak belirtin."
+            "The controller itself was selected as the source (this would cause feedback). If the "
+            "controller is the default output device, switch the default to your headphones/"
+            "speakers, or pick another source with --source."
         )
 
 
 def list_devices():
-    """(cikis aygitlari, loopback girisleri, kol adi veya None) dondurur."""
+    """Return (output devices, loopback inputs, controller name or None)."""
     sc = _sc()
     outs = [_name(s) for s in sc.all_speakers()]
     loops = [_name(m) for m in sc.all_microphones(include_loopback=True)

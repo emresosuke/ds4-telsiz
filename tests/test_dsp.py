@@ -13,7 +13,7 @@ def tone(f, dur=1.0, amp=0.5):
 
 
 def rms_db(x):
-    x = x[len(x) // 4:]  # gecici rejimi atla
+    x = x[len(x) // 4:]  # skip the transient
     return 20 * np.log10(np.sqrt(np.mean(x.astype(np.float64) ** 2)) + 1e-12)
 
 

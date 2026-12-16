@@ -1,4 +1,4 @@
-"""Saf numpy/scipy DSP kodu (soundcard gerektirmez)."""
+"""Pure numpy/scipy DSP code (does not require soundcard)."""
 
 import numpy as np
 from scipy import signal
@@ -9,12 +9,12 @@ def _bandpass_sos(samplerate, low, high, order=4):
     high = min(high, nyq * 0.98)
     low = max(low, 1.0)
     if low >= high:
-        raise ValueError("low < high olmali")
+        raise ValueError("low must be < high")
     return signal.butter(order, [low / nyq, high / nyq], btype="bandpass", output="sos")
 
 
 class RadioFilter:
-    """Durumlu (bloklar arasi) telsiz filtresi: bandpass + doyurma + opsiyonel hisirti."""
+    """Stateful (across blocks) radio filter: bandpass + saturation + optional hiss."""
 
     def __init__(self, samplerate, low=300.0, high=3400.0, drive=2.0, hiss=0.0, seed=None):
         self.samplerate = samplerate
@@ -39,10 +39,10 @@ class RadioFilter:
 
 
 class VoiceGate:
-    """Esik + histerezis + hold ile ses kapisi.
+    """Voice gate with threshold + hysteresis + hold.
 
-    process(block) -> (gain, event); gain blok uzunlugunda float32 dizi (0..1),
-    event None / "open" / "close".
+    process(block) -> (gain, event); gain is a float32 array of block length (0..1),
+    event is None / "open" / "close".
     """
 
     HYSTERESIS_DB = 6.0
@@ -59,11 +59,11 @@ class VoiceGate:
         self._rel = np.exp(-1.0 / max(1.0, release * samplerate))
         self.env = 0.0
         self.is_open = False
-        self._below = 0.0  # kapanma esiginin altinda gecen sure (sn)
+        self._below = 0.0  # time spent below the close threshold (s)
         self._gain = 0.0
 
     def _update_envelope(self, x):
-        # Blok-bazli takip: blok tepe degeri ile attack/release yumusatmasi.
+        # Per-block tracking: block peak smoothed with attack/release.
         peak = float(np.max(np.abs(x))) if len(x) else 0.0
         n = len(x)
         coef = self._att if peak > self.env else self._rel
@@ -147,14 +147,14 @@ def to_mono(block):
 def extract_center(block):
     b = np.asarray(block, dtype=np.float32)
     if b.ndim != 2 or b.shape[1] < 3:
-        raise ValueError("Center cikarmak icin en az 3 kanal gerekli")
+        raise ValueError("At least 3 channels are required to extract center")
     return b[:, 2].copy()
 
 
 def _downmix(b, center_gain, with_center_scale):
-    """Ortak downmix. center_gain: None, skaler ya da (N,) dizi (center'in kazanci)."""
+    """Shared downmix. center_gain: None, scalar or (N,) array (gain applied to center)."""
     if b.ndim != 2 or b.shape[1] < 3:
-        raise ValueError("En az 3 kanal gerekli")
+        raise ValueError("At least 3 channels are required")
     ch = b.shape[1]
     left = b[:, 0].copy()
     right = b[:, 1].copy()
@@ -174,22 +174,22 @@ def _downmix(b, center_gain, with_center_scale):
         c = 0.707 * b[:, 2] * center_gain
         left += c
         right += c
-    # Worst-case toplam: 1 + 0.5 (LFE) + 0.707*pairs + 0.707 (center)
+    # Worst-case sum: 1 + 0.5 (LFE) + 0.707*pairs + 0.707 (center)
     worst = 1.0 + (0.5 if ch > 3 else 0.0) + 0.707 * pairs + (0.707 if with_center_scale else 0.0)
     return (np.column_stack([left, right]) / worst).astype(np.float32)
 
 
 def downmix_without_center(block, keep_center=False):
-    """FL FR FC LFE BL BR (SL SR) -> stereo (N,2), tepe-guvenli olcekli."""
+    """FL FR FC LFE BL BR (SL SR) -> stereo (N,2), scaled to avoid clipping."""
     b = np.asarray(block, dtype=np.float32)
     return _downmix(b, 1.0 if keep_center else None, keep_center)
 
 
 class SoundQueue:
-    """Tek seferlik sesleri (beep/squelch) ardisik cikis bloklarina karistirir."""
+    """Mixes one-shot sounds (beep/squelch) into consecutive output blocks."""
 
     def __init__(self):
-        self._pending = []  # [array, pozisyon]
+        self._pending = []  # [array, position]
 
     def push(self, sound):
         self._pending.append([np.asarray(sound, dtype=np.float32), 0])

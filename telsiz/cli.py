@@ -1,51 +1,54 @@
-"""Komut satiri arayuzu."""
+"""Command-line interface."""
 
 import argparse
 import sys
+
+from . import __version__
 
 MODES = ("voice", "center", "all")
 
 
 def _common(p):
-    p.add_argument("--device", help="Kol aygit adi (alt dize); otomatik bulmayi ezer")
-    p.add_argument("--low", type=float, default=300.0, help="Alt kesim frekansi, Hz (varsayilan 300)")
-    p.add_argument("--high", type=float, default=3400.0, help="Ust kesim frekansi, Hz (varsayilan 3400)")
-    p.add_argument("--drive", type=float, default=2.0, help="Doyurma (distorsiyon) miktari; 0 = kapali (varsayilan 2.0)")
-    p.add_argument("--hiss", type=float, default=0.0, help="Hisirti miktari, 0..1 (varsayilan 0.0)")
-    p.add_argument("--threshold", type=float, default=-45.0, help="Ses kapisi esigi, dBFS (varsayilan -45)")
-    p.add_argument("--hold", type=float, default=0.25, help="Kapi kapanmadan once bekleme, sn (varsayilan 0.25)")
-    p.add_argument("--volume", type=float, default=1.0, help="Cikis ses seviyesi carpani (varsayilan 1.0)")
-    p.add_argument("--no-beeps", action="store_true", help="Bip ve kssst seslerini kapat")
-    p.add_argument("--samplerate", type=int, default=48000, help="Ornekleme hizi (varsayilan 48000)")
-    p.add_argument("--blocksize", type=int, default=480, help="Blok boyutu, ornek (varsayilan 480)")
+    p.add_argument("--device", help="Controller device name (substring); overrides auto-detection")
+    p.add_argument("--low", type=float, default=300.0, help="Low cutoff frequency, Hz (default 300)")
+    p.add_argument("--high", type=float, default=3400.0, help="High cutoff frequency, Hz (default 3400)")
+    p.add_argument("--drive", type=float, default=2.0, help="Saturation (distortion) amount; 0 = off (default 2.0)")
+    p.add_argument("--hiss", type=float, default=0.0, help="Static hiss amount, 0..1 (default 0.0)")
+    p.add_argument("--threshold", type=float, default=-45.0, help="Voice gate threshold, dBFS (default -45)")
+    p.add_argument("--hold", type=float, default=0.25, help="Hold time before the gate closes, s (default 0.25)")
+    p.add_argument("--volume", type=float, default=1.0, help="Output volume multiplier (default 1.0)")
+    p.add_argument("--no-beeps", action="store_true", help="Disable the beep and squelch sounds")
+    p.add_argument("--samplerate", type=int, default=48000, help="Sample rate (default 48000)")
+    p.add_argument("--blocksize", type=int, default=480, help="Block size, samples (default 480)")
 
 
 def build_parser():
     p = argparse.ArgumentParser(
         prog="telsiz",
-        description="PC sesini DualShock 4 kol hoparlorune telsiz efektiyle gonderir.",
+        description="Route PC game audio to the DualShock 4 controller speaker with a radio effect.",
     )
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = p.add_subparsers(dest="command")
 
-    sub.add_parser("list", help="Cikis aygitlarini ve loopback kaynaklarini listele")
+    sub.add_parser("list", help="List output devices and loopback sources")
 
-    t = sub.add_parser("test", help="Kolda bip + telsiz test sinyali + kssst cal")
+    t = sub.add_parser("test", help="Play beep + radio test signal + squelch on the controller")
     _common(t)
 
-    v = sub.add_parser("voice", help="Varsayilan: sesi ayikla, telsiz efekti uygula, kola gonder")
-    v.add_argument("--source", help="Loopback kaynak adi (alt dize); varsayilan: varsayilan hoparlor")
+    v = sub.add_parser("voice", help="Default: isolate voice, apply radio effect, send to controller")
+    v.add_argument("--source", help="Loopback source name (substring); default: default speaker")
     _common(v)
 
-    c = sub.add_parser("center", help="5.1 kaynaktan center kanalini kola, kalani ana cikisa gonder")
-    c.add_argument("--source", required=True, help="Cok kanalli loopback kaynagi (ornek: CABLE)")
-    c.add_argument("--main", required=True, help="Diger kanallarin gidecegi ana cikis aygiti")
+    c = sub.add_parser("center", help="Send the center channel of a 5.1 source to the controller, the rest to the main output")
+    c.add_argument("--source", required=True, help="Multichannel loopback source (e.g. CABLE)")
+    c.add_argument("--main", required=True, help="Main output device for the remaining channels")
     c.add_argument("--keep-center-on-main", action="store_true",
-                   help="Center kanalini ana cikisa da ekle (x0.707)")
+                   help="Also mix the center channel into the main output (x0.707)")
     _common(c)
 
-    a = sub.add_parser("all", help="Tum mix'i mono yapip kola gonder (kapi yok)")
-    a.add_argument("--source", help="Loopback kaynak adi (alt dize)")
-    a.add_argument("--no-filter", action="store_true", help="Telsiz filtresini devre disi birak")
+    a = sub.add_parser("all", help="Send the whole mix as mono to the controller (no gate)")
+    a.add_argument("--source", help="Loopback source name (substring)")
+    a.add_argument("--no-filter", action="store_true", help="Disable the radio filter")
     _common(a)
     return p
 
@@ -53,20 +56,20 @@ def build_parser():
 def _cmd_list():
     from . import devices
     outs, loops, ctrl = devices.list_devices()
-    print("Cikis aygitlari:")
+    print("Output devices:")
     for n in outs:
-        print(f"  {'[KOL] ' if n == ctrl else ''}{n}")
-    print("Loopback kaynaklari:")
+        print(f"  {'[CONTROLLER] ' if n == ctrl else ''}{n}")
+    print("Loopback sources:")
     for n in loops:
         print(f"  {n}")
     if ctrl is None:
-        print("Kol bulunamadi.")
+        print("No controller found.")
 
 
 def main(argv=None):
     parser = build_parser()
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not argv or (argv[0].startswith("-") and argv[0] not in ("-h", "--help")):
+    if not argv or (argv[0].startswith("-") and argv[0] not in ("-h", "--help", "--version")):
         argv = ["voice"] + argv
     args = parser.parse_args(argv)
     cmd = args.command
@@ -84,7 +87,7 @@ def main(argv=None):
             from . import engine
             engine.run(cmd, args)
     except DeviceError as exc:
-        print(f"Hata: {exc}", file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
     return 0
 

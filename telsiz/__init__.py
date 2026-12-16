@@ -1,3 +1,3 @@
-"""ds4-telsiz: PC sesini DualShock 4 kol hoparlorune telsiz efektiyle gonderir."""
+"""ds4-telsiz: route PC audio to the DualShock 4 controller speaker with a radio effect."""
 
 __version__ = "0.1.0"

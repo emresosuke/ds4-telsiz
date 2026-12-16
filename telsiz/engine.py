@@ -1,4 +1,4 @@
-"""Ana dongu. soundcard yalnizca calisma aninda import edilir."""
+"""Main loop. soundcard is imported only at runtime."""
 
 import numpy as np
 
@@ -21,7 +21,7 @@ def make_radio(args):
 
 
 def test_signal(samplerate, dur=1.5):
-    """Birkac harmonik + hafif chirp."""
+    """A few harmonics + a light chirp."""
     t = np.arange(int(samplerate * dur)) / samplerate
     sig = sum(np.sin(2 * np.pi * f * t) / k for k, f in enumerate([220, 440, 880, 1760], 1))
     chirp = np.sin(2 * np.pi * (200 * t + (3000 - 200) / (2 * dur) * t ** 2))
@@ -31,7 +31,7 @@ def test_signal(samplerate, dur=1.5):
 
 def run_test(args):
     ctrl = devices.find_controller(args.device)
-    print(f"Test: {_name(ctrl)} uzerinde caliniyor...")
+    print(f"Test: playing on {_name(ctrl)}...")
     sr = args.samplerate
     radio = make_radio(args)
     parts = []
@@ -43,7 +43,7 @@ def run_test(args):
     mono = np.concatenate(parts)
     with ctrl.player(sr, channels=2) as pl:
         pl.play(_finish(mono, args.volume))
-    print("Bitti.")
+    print("Done.")
 
 
 def run(mode, args):
@@ -52,12 +52,12 @@ def run(mode, args):
     main_dev = None
     if mode == "center":
         if not args.source:
-            raise devices.DeviceError("center modu icin --source gerekli (ornek: --source \"CABLE\").")
+            raise devices.DeviceError("center mode requires --source (e.g. --source \"CABLE\").")
         if not args.main:
-            raise devices.DeviceError("center modu icin --main gerekli (ornek: --main \"Kulaklik\").")
+            raise devices.DeviceError("center mode requires --main (e.g. --main \"Headphones\").")
         main_dev = devices.find_speaker(args.main)
         if _name(main_dev) == _name(ctrl):
-            raise devices.DeviceError("--main aygiti kolun kendisi olamaz.")
+            raise devices.DeviceError("The --main device cannot be the controller itself.")
     src = devices.find_loopback(args.source)
     devices.check_no_feedback(src, ctrl)
 
@@ -74,9 +74,9 @@ def run(mode, args):
             channels = max(6, min(8, src.channels))
         except Exception:
             pass
-    print(f"Kaynak: {_name(src)} | Hedef: {_name(ctrl)} | Mod: {mode}"
-          + (f" | Ana cikis: {_name(main_dev)}" if main_dev else ""))
-    print("Calisiyor. Durdurmak icin Ctrl+C.")
+    print(f"Source: {_name(src)} | Target: {_name(ctrl)} | Mode: {mode}"
+          + (f" | Main output: {_name(main_dev)}" if main_dev else ""))
+    print("Running. Press Ctrl+C to stop.")
 
     try:
         rec_cm = src.recorder(sr, channels=channels, blocksize=bs)
@@ -87,7 +87,7 @@ def run(mode, args):
             else:
                 _loop(mode, args, rec, pl, None, radio, gate, queue, beep, squelch)
     except KeyboardInterrupt:
-        print("\nDurduruldu.")
+        print("\nStopped.")
 
 
 def _loop(mode, args, rec, pl, mpl, radio, gate, queue, beep, squelch):

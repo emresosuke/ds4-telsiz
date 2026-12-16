@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ds4-telsiz"
+dynamic = ["version"]
+description = "Route PC game audio to the DualShock 4 controller speaker with a walkie-talkie radio effect."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["dualshock", "ds4", "controller", "speaker", "radio", "audio", "gaming"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Topic :: Multimedia :: Sound/Audio",
+    "Topic :: Games/Entertainment",
+]
+dependencies = ["soundcard", "numpy", "scipy"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+telsiz = "telsiz.cli:main"
+
+[tool.setuptools]
+packages = ["telsiz"]
+
+[tool.setuptools.dynamic]
+version = { attr = "telsiz.__version__" }
