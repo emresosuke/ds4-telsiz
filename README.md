@@ -26,8 +26,8 @@ Your main audio keeps playing normally on your speakers/headphones.
 ## Installation
 
 ```bash
-git clone https://github.com/emresosuke/ds4-sound.git
-cd ds4-sound
+git clone https://github.com/emresosuke/ds4-telsiz.git
+cd ds4-telsiz
 pip install .
 ```
 
@@ -47,20 +47,26 @@ pytest
 
 ## Usage
 
+The easiest way is to double-click **`start.bat`**: it opens the (Turkish) desktop interface (`telsiz gui`). Pick the input, controller and laptop devices there. The controller and the laptop have separate volume sliders that also work while running, and every input channel has a level bar.
+
+From the command line:
+
 ```bash
-telsiz list                       # list devices, marks the controller
+telsiz list                       # outputs, loopbacks and recording devices (with channel counts)
+telsiz meter --source "CABLE"     # per-channel levels: which channel carries the dialogue?
 telsiz test                       # beep + test signal + squelch on the controller
-telsiz voice                      # default mode (also runs when no subcommand is given)
-telsiz voice --source "Speakers" --threshold -40 --hiss 0.3
-telsiz center --source "CABLE" --main "Headphones"
-telsiz center --source "CABLE" --main "Headphones" --keep-center-on-main
+telsiz voice                      # default mode (also runs if no subcommand is given)
+telsiz voice --source "Speakers" --threshold -40 --hiss 0.3 --vad spectral
+telsiz center --source "CABLE" --main "Laptop" --controller-volume 1.5 --main-volume 0.8
+telsiz center --source "Voicemeeter Out B1" --main "Laptop"
+telsiz game --source "CABLE" --main "Laptop"   # experimental, see below
 telsiz all                        # whole mix as mono, filtered
-telsiz all --no-filter            # unfiltered
+telsiz gui                        # desktop interface
 ```
 
-`python -m telsiz ...` works the same way. Double-clicking `start.bat` launches `voice` mode.
+`python -m telsiz ...` works the same way.
 
-Device names are matched by substring and are case-insensitive, so use whatever `telsiz list` shows on your system (device names depend on your Windows language).
+Device names are matched as case-insensitive substrings; use whatever `telsiz list` shows on your system. `--source` can be a loopback (what a speaker plays) or an ordinary recording device ("Voicemeeter Out B1", "CABLE Output").
 
 ### Common options
 
@@ -73,19 +79,33 @@ Device names are matched by substring and are case-insensitive, so use whatever 
 | `--hiss` | `0.0` | Static hiss amount, `0..1` |
 | `--threshold` | `-45` | Voice gate threshold (dBFS) |
 | `--hold` | `0.25` | Hold time before the gate closes (s) |
-| `--volume` | `1.0` | Output volume multiplier |
-| `--no-beeps` | off | Disable beep and squelch |
+| `--controller-volume` | `1.0` | Controller volume multiplier (same as `--volume`) |
+| `--main-volume` | `1.0` | Laptop (main output) volume multiplier |
+| `--latency` | `0.1` | Max audio buffered between threads (s) |
+| `--vad` | `off` | Speech detector: `off`, `spectral`, `webrtc` |
+| `--vad-sensitivity` | `0.5` | Speech detector sensitivity, `0..1` |
+| `--no-beeps` | off | Disable the beep and squelch sounds |
 | `--samplerate` | `48000` | Sample rate |
 | `--blocksize` | `480` | Block size (samples) |
 
-Run `telsiz <mode> --help` for details.
+See `telsiz <mode> --help` for details.
 
 ## Modes
 
-- **voice** – Audio from the default speaker (or the `--source` device) is downmixed to mono, run through the radio filter and sent to the controller only while speech is detected by the voice gate. Beep on open, squelch on close. Main audio is untouched.
-- **center** – Only the center channel of a multichannel (5.1/7.1) virtual device goes to the controller. Channel order: FL FR FC LFE BL BR (SL SR). The remaining channels are downmixed to stereo and sent to `--main`. `--keep-center-on-main` also mixes center into the main output. Since games usually put dialogue in the center channel, this mode gives the cleanest separation.
+- **voice** – Audio from the default speaker (or the `--source` device) is mixed to mono, run through the radio filter, and sent to the controller only while someone is speaking (voice gate). A beep plays when the gate opens and a squelch when it closes. If the source is a virtual device, `--main` also plays it on the laptop.
+- **center** – Only the center channel of a multichannel (5.1/7.1) source goes to the controller. Channel order: FL FR FC LFE BL BR (SL SR). The remaining channels are downmixed to stereo and sent to `--main`. `--keep-center-on-main` also mixes the center into the main output. The channel count is read from the device; a stereo source is an error.
+- **game** – Experimental. The center channel goes to the controller only during GTA V phone calls or scripted conversations; otherwise it plays on the laptop.
 - **all** – The whole mix as mono (optionally filtered) goes to the controller. No gate, no beeps.
-- **list** / **test** – Device list and controller speaker test.
+- **meter** – Only shows the source's channel levels; plays nothing.
+- **list** / **test** / **gui** – Device list, controller speaker test, desktop interface.
+
+### How it works (0.2.0)
+
+Capture, processing, controller output and laptop output run on 4 separate threads with ring buffers between them. Capture no longer waits for a slow controller, which was the cause of the old "data discontinuity" warnings. Those warnings are no longer printed; they are counted and shown as `disc` in the status line. Buffer overflows (`ovf`) and underruns (`und`) are counted too, and latency is bounded by `--latency`.
+
+If a device disappears (error `0x88890004`, or the controller's Bluetooth link dropping), the app keeps running and reconnects to that device with increasing back-off (0.5 s → 10 s).
+
+If the center channel stays silent while the front channels play, a "game is outputting stereo" warning appears: set the game's and Windows' audio output to 5.1/7.1.
 
 ## Center mode setup
 
@@ -97,6 +117,35 @@ Run `telsiz <mode> --help` for details.
 ```bash
 telsiz center --source "CABLE" --main "Headphones"
 ```
+
+## Voicemeeter Banana setup
+
+1. Install [Voicemeeter Banana](https://vb-audio.com/Voicemeeter/banana.htm).
+2. Set the game's output to **Voicemeeter Input** (VAIO). Keep that input as 5.1/7.1 in Voicemeeter's own settings.
+3. In Voicemeeter, turn on the **B1** button of the virtual input.
+4. Find **Voicemeeter Out B1** among the recording devices in `telsiz list`, and check the channels with `telsiz meter --source "Voicemeeter Out B1"`.
+5. Run:
+
+```bash
+telsiz center --source "Voicemeeter Out B1" --main "Laptop"
+```
+
+Note: Windows exposes most recording devices as 2 channels. If `telsiz list` shows 2 channels for "Voicemeeter Out B1", center mode will not work; use the VB-CABLE method instead.
+
+## Game mode (GTA V, experimental)
+
+`extras/gta5/TelsizBridge.cs` uses ScriptHookVDotNet to send phone-call, scripted-conversation and wanted-level state from the game to UDP `127.0.0.1:47800`. `telsiz game` sends the center channel to the controller only at those moments.
+
+- It does not really categorize audio; face-to-face mission dialogue can go to the controller too.
+- **Story mode only.** Never use it in GTA Online (the script sends nothing while an online session is active).
+- ScriptHookV must support your game version; ScriptHookVDotNet v3 is required.
+- The script has not been compiled or run in game yet.
+
+Setup: copy the file into `<GTA V>\scripts\`, do the center mode setup, then run `telsiz game --source "CABLE" --main "Laptop"`.
+
+## Speech detection (VAD)
+
+`--vad spectral` adds a spectral speech detector next to the level gate: the gate does not open unless most energy is in the speech band and the sound is not noise-flat. It was tuned on synthetic test signals only; real game audio may need `--vad-sensitivity` tweaks. `--vad webrtc` needs `pip install webrtcvad` (untested).
 
 ## Tip: Discord on the controller
 

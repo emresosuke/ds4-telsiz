@@ -1,3 +1,3 @@
 @echo off
-python -m telsiz voice %*
-pause
+python -m telsiz gui %*
+if errorlevel 1 pause

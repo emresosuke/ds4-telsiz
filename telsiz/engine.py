@@ -1,10 +1,15 @@
-"""Main loop. soundcard is imported only at runtime."""
+"""Command runners. soundcard is imported only at runtime."""
+
+import os
+import sys
+import time
 
 import numpy as np
 
 from . import devices
-from .dsp import (RadioFilter, SoundQueue, VoiceGate, downmix_without_center,
-                  extract_center, make_beep, make_squelch, to_mono)
+from .dsp import RadioFilter, make_beep, make_squelch
+from .meter import bar
+from .pipeline import Config, Pipeline, status_line
 
 
 def _name(d):
@@ -29,6 +34,11 @@ def test_signal(samplerate, dur=1.5):
     return s.astype(np.float32)
 
 
+def controller_volume(args):
+    v = getattr(args, "controller_volume", None)
+    return args.volume if v is None else v
+
+
 def run_test(args):
     ctrl = devices.find_controller(args.device)
     print(f"Test: playing on {_name(ctrl)}...")
@@ -41,81 +51,87 @@ def run_test(args):
     if not args.no_beeps:
         parts.append(make_squelch(sr))
     mono = np.concatenate(parts)
-    with ctrl.player(sr, channels=2) as pl:
-        pl.play(_finish(mono, args.volume))
+    with ctrl.player(samplerate=sr, channels=2) as pl:
+        pl.play(_finish(mono, controller_volume(args)))
     print("Done.")
 
 
+def config_from_args(mode, args):
+    g = lambda k, d=None: getattr(args, k, d)  # noqa: E731
+    return Config(
+        mode=mode, source=g("source"), device=g("device"), main=g("main"),
+        samplerate=args.samplerate, blocksize=args.blocksize, latency=g("latency", 0.1),
+        low=g("low", 300.0), high=g("high", 3400.0), drive=g("drive", 2.0), hiss=g("hiss", 0.0),
+        threshold=g("threshold", -45.0), hold=g("hold", 0.25),
+        controller_volume=controller_volume(args) if hasattr(args, "volume") else 1.0,
+        main_volume=g("main_volume", 1.0) or 1.0,
+        beeps=not g("no_beeps", False), radio_filter=not g("no_filter", False),
+        keep_center_on_main=g("keep_center_on_main", False),
+        vad=g("vad", "off") or "off", vad_sensitivity=g("vad_sensitivity", 0.5),
+        game_port=g("port", 47800),
+    )
+
+
 def run(mode, args):
-    ctrl = devices.find_controller(args.device)
-    sr, bs = args.samplerate, args.blocksize
-    main_dev = None
-    if mode == "center":
-        if not args.source:
-            raise devices.DeviceError("center mode requires --source (e.g. --source \"CABLE\").")
-        if not args.main:
-            raise devices.DeviceError("center mode requires --main (e.g. --main \"Headphones\").")
-        main_dev = devices.find_speaker(args.main)
-        if _name(main_dev) == _name(ctrl):
-            raise devices.DeviceError("The --main device cannot be the controller itself.")
-    src = devices.find_loopback(args.source)
-    devices.check_no_feedback(src, ctrl)
-
-    radio = make_radio(args)
-    gate = VoiceGate(sr, args.threshold, hold=args.hold)
-    queue = SoundQueue()
-    beep = make_beep(sr) if not args.no_beeps else None
-    squelch = make_squelch(sr) if not args.no_beeps else None
-
-    channels = None
-    if mode == "center":
-        channels = 6
-        try:
-            channels = max(6, min(8, src.channels))
-        except Exception:
-            pass
-    print(f"Source: {_name(src)} | Target: {_name(ctrl)} | Mode: {mode}"
-          + (f" | Main output: {_name(main_dev)}" if main_dev else ""))
-    print("Running. Press Ctrl+C to stop.")
-
+    cfg = config_from_args(mode, args)
+    bridge = None
+    game_state = None
+    if mode == "game":
+        from .gamebridge import GameBridge
+        bridge = GameBridge(cfg.game_port).start()
+        game_state = bridge.state
+    pipe = Pipeline(cfg, game_state=game_state, log=lambda m: print("\n" + m, file=sys.stderr))
     try:
-        rec_cm = src.recorder(sr, channels=channels, blocksize=bs)
-        with rec_cm as rec, ctrl.player(sr, channels=2, blocksize=bs) as pl:
-            if main_dev is not None:
-                with main_dev.player(sr, channels=2, blocksize=bs) as mpl:
-                    _loop(mode, args, rec, pl, mpl, radio, gate, queue, beep, squelch)
-            else:
-                _loop(mode, args, rec, pl, None, radio, gate, queue, beep, squelch)
+        pipe.start()
+    except Exception:
+        if bridge:
+            bridge.stop()
+        raise
+    n = pipe.names
+    print(f"Source: {n['source']} ({pipe.in_channels} ch) | Controller: {n['controller']} | "
+          f"Mode: {mode}" + (f" | Main: {n['main']}" if "main" in n else ""))
+    if bridge:
+        print(f"Waiting for TelsizBridge on udp://127.0.0.1:{cfg.game_port}")
+    print("Running. Press Ctrl+C to stop.")
+    try:
+        while True:
+            line = status_line(pipe.status())
+            sys.stdout.write("\r" + line[:150].ljust(150))
+            sys.stdout.flush()
+            time.sleep(0.25)
     except KeyboardInterrupt:
         print("\nStopped.")
+    finally:
+        pipe.stop()
+        if bridge:
+            bridge.stop()
 
 
-def _loop(mode, args, rec, pl, mpl, radio, gate, queue, beep, squelch):
-    bs = args.blocksize
-    while True:
-        data = rec.record(numframes=bs)
-        if mode == "voice":
-            mono = radio.process(to_mono(data))
-            gain, ev = gate.process(mono)
-            mono = mono * gain
-            if ev == "open" and beep is not None:
-                queue.push(beep)
-            elif ev == "close" and squelch is not None:
-                queue.push(squelch)
-        elif mode == "center":
-            mono = radio.process(extract_center(data))
-            gain, ev = gate.process(mono)
-            mono = mono * gain
-            if ev == "open" and beep is not None:
-                queue.push(beep)
-            elif ev == "close" and squelch is not None:
-                queue.push(squelch)
-            mpl.play(np.clip(downmix_without_center(data, args.keep_center_on_main)
-                             * args.volume, -1.0, 1.0))
-        else:  # all
-            mono = to_mono(data)
-            if not args.no_filter:
-                mono = radio.process(mono)
-        mono = queue.mix_into(mono)
-        pl.play(_finish(mono, args.volume))
-
+def run_meter(args):
+    cfg = Config(mode="meter", source=args.source, samplerate=args.samplerate,
+                 blocksize=args.blocksize)
+    if sys.platform == "win32":
+        os.system("")  # enable ANSI cursor movement in the Windows console
+    pipe = Pipeline(cfg, log=lambda m: print("\n" + m, file=sys.stderr)).start()
+    print(f"Source: {pipe.names['source']} ({pipe.in_channels} channels). Ctrl+C to stop.")
+    print("Play some game dialogue and watch which channel moves.\n")
+    lines = 0
+    t_end = time.monotonic() + args.seconds if args.seconds else None
+    try:
+        while t_end is None or time.monotonic() < t_end:
+            st = pipe.status()
+            out = []
+            for lab, db in zip(st["labels"], st["levels_db"]):
+                out.append(f"{lab:>4} {bar(db)} {db:6.1f} dB")
+            out.append(status_line(st))
+            if lines:
+                sys.stdout.write(f"\x1b[{lines}F")
+            sys.stdout.write("\n".join(s.ljust(100) for s in out) + "\n")
+            sys.stdout.flush()
+            lines = len(out)
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        pipe.stop()
+    print("Stopped.")

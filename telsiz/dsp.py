@@ -71,7 +71,8 @@ class VoiceGate:
         self.env = peak + (self.env - peak) * c
         return peak
 
-    def process(self, block):
+    def process(self, block, allow_open=True):
+        """allow_open=False keeps a closed gate closed (e.g. VAD says no speech)."""
         x = np.asarray(block, dtype=np.float32)
         n = len(x)
         peak = self._update_envelope(x)
@@ -79,7 +80,7 @@ class VoiceGate:
         event = None
         level = max(peak, 0.0)
         if not self.is_open:
-            if level > self.threshold:
+            if level > self.threshold and allow_open:
                 self.is_open = True
                 self._below = 0.0
                 event = "open"
